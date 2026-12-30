@@ -1,0 +1,29 @@
+# lact-tui
+
+Terminal version of [LACT](https://github.com/ilya-zlobintsev/LACT)'s historical graphs window. It shows the graphs you
+configured in LACT, starts with recent history from the `gpu-log-lact` logs, and then follows the live values. It only reads:
+it never changes a GPU setting, LACT's config or the logs.
+
+    go build -o lact-tui . && ./lact-tui
+
+| Flag | |
+|---|---|
+| `-gpu <id>` | GPU to show (default: the one selected in LACT) |
+| `-config <path>` | LACT's `ui.yaml` (default `~/.config/lact/ui.yaml`) |
+| `-no-history` | start with empty graphs |
+
+| Key | |
+|---|---|
+| arrows, `hjkl`, wheel | select a graph |
+| `enter` / `f`, `esc` | zoom, leave zoom |
+| `+` / `-` | time range, 1 minute to 3 hours |
+| `space` | pause the view (samples are still collected) |
+| `i` | peak (↑) and average (ø) |
+| `q` | quit |
+
+Graphs, graphs per row, time range and poll interval come from `ui.yaml`, read at startup.
+The background marks throttling: blue for a power limit, red for a thermal limit, grey for anything else, and a blend where they overlap.
+The glyphs are Unicode sextants, so the terminal or its font must support them (Alacritty does since 0.13.2).
+History is only loaded when LACT lists a single GPU, because the logs don't say which GPU they belong to.
+
+Run `./verify.sh` after a change. See `wiki/index.md` for how it works.

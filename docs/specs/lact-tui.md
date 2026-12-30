@@ -12,7 +12,7 @@ Rules for every task:
 - Only ever send the daemon requests `list_devices`, `device_info` and `device_stats`. Never a `set_*` request.
 - Never write to ui.yaml or to the logs.
 - Wrap errors with context (`fmt.Errorf("...: %w", err)`). Never discard an error silently.
-- Code must be gofmt-formatted (tabs). Comments only where the logic is not self-evident.
+- `./verify.sh` runs `gofmt -w` itself, so do not spend time on formatting or trailing newlines. Comments only where the logic is not self-evident.
 - Write only the tests a task lists.
 - Verify command for every task: `./verify.sh`
 
@@ -39,8 +39,8 @@ func (s Stat) ShowPeak() bool   // false for VramSize and PowerCap, else true
 | Clockspeed | the Name | MHz | 0 |
 | GpuUsage | Usage | % | 0 |
 | Temperature | the Name | °C | 0 |
-| FanRpm | RPM | RPM | 0 |
-| FanPwm | Speed | % | 0 |
+| FanRpm | Fan | RPM | 0 |
+| FanPwm | Fan | % | 0 |
 | PowerCurrent | Draw | W | 1 |
 | PowerAverage | Draw (avg) | W | 1 |
 | PowerCap | Cap | W | 0 |
@@ -100,8 +100,9 @@ Implement `UnmarshalYAML(node *yaml.Node) error` on `*Stat`: the node must be a 
 `node.Line`. A tag starting with "!" but not "!!" gives Kind = tag without the "!", Name = node.Value.
 Otherwise Kind = node.Value.
 
-defaultPlots: [Temperature GPU, Temperature GPU Hotspot, Temperature VRAM], [FanRpm, FanPwm],
-[PowerCurrent, PowerCap], [GpuClock, VramClock].
+defaultPlots (same as LACT; charts hide stats the GPU does not have): [Temperature GPU, Temperature GPU Hotspot,
+Temperature VRAM, Temperature edge, Temperature junction, Temperature mem], [GpuClock, GpuTargetClock, VramClock],
+[FanPwm, FanRpm], [PowerAverage, PowerCurrent, PowerCap].
 
 Edge cases:
 - ui.yaml does not exist (`errors.Is(err, fs.ErrNotExist)`): loadConfig returns the defaults and no error.
@@ -122,6 +123,9 @@ File: create `lactd.go`. Uses `Stat` from stat.go.
 
 Protocol: newline-delimited JSON over a unix stream socket, one response line per request line.
 Request `{"command":"list_devices"}` or `{"command":"device_stats","args":{"id":"<gpu id>"}}`.
+`device_info` must be sent as `{"command":"device_info","args":{"id":"<gpu id>","include_api_info":false}}`: without that field the
+daemon also probes Vulkan and OpenCL, which takes about 5 seconds. `include_api_info` belongs to device_info only.
+The data of list_devices is an array: `[{"id":"...","name":"...","device_type":"Dedicated"}]`. No other shape exists.
 Success `{"status":"ok","data":...}`. Failure `{"status":"error","data":{"description":"Controller 'x' not found","source":null}}`.
 
 ```go
@@ -247,6 +251,8 @@ Verify: `./verify.sh`
 
 ## Task 4: Chart
 
+Task 6 replaces this task's braille glyphs, y scale, cell colour rule and throttle colours.
+
 Files: create `chart.go`, `chart_test.go`. Uses `Stat`, `plotLabels`, `History`.
 
 ```go
@@ -267,7 +273,7 @@ Layout from top to bottom:
    A title that does not fit is cut with `ansi.Truncate(..., "…")`.
 2. Legend: per stat `● <label> <value><unit>`, "●" in the series colour, value = last visible point, with Precision() decimals.
    A space comes before the unit except for "%" and "°C". With Details, append ` ↑<peak>` (only if ShowPeak()) and ` ø<average>`
-   over the visible points. A stat without visible points shows `–` for the value. If any throttle entry is visible, add an item
+   over the visible points. Stats without visible points are left out before anything else, as in LACT (title, legend and colour indexes only count the rest). If any throttle entry is visible, add an item
    `■ <distinct reasons joined with ", ">` with "■" in #d75f5f. Items are separated by two spaces and wrapped onto new lines when the
    next one does not fit; an item wider than the line is truncated. The legend takes at most (Height - 5) lines and always leaves at
    least 2 plot rows; extra lines are dropped, and then the last shown line ends in "…".
@@ -294,7 +300,7 @@ Use `lipgloss.NewStyle().Foreground(lipgloss.Color("#e6194b")).Background(...).R
 into one Render call. Create the styles once, not for each cell.
 
 Edge cases:
-- No visible data at all: same frame and axes, with `no data` centred in the plot. Empty `stats` likewise.
+- No visible data at all: same frame and axes, with `no data` centred in the plot, and the title of the full stats list. Empty `stats` likewise.
 - To <= From: treat as no data; never divide by zero.
 - NaN, infinite or negative values: skip NaN and infinite points; clamp negative ones to the bottom.
 
@@ -317,7 +323,8 @@ Files: create `ui.go`; replace `main.go`. Uses everything above.
 - Get the VRAM clock ratio, then prefill unless `-no-history`. Prefill only when the daemon lists exactly one device, because the logs do
   not say which GPU they belong to. A prefill error is not fatal: pass its text to the model as a notice.
 - Run `tea.NewProgram(model).Run()`. Every fatal error: `lact-tui: <error>` on stderr, exit 1. A failure to reach the daemon also
-  adds the hint `is lactd running? (systemctl status lactd)`. Close the client at the end.
+  adds the hint `is lactd running? (systemctl status lactd)`. Do not close the client: a poll may still be using it when the
+  UI quits, and the process exit closes the socket.
 
 `ui.go`: `type model struct` with a pointer receiver, implementing `Init() tea.Cmd`, `Update(tea.Msg) (tea.Model, tea.Cmd)`, `View() tea.View`.
 
@@ -332,9 +339,10 @@ Screen: one header line, the grid, one footer line.
   fails, then the notice in #ffaf5f if there is one. Period text: `10s`, `5m`, `1h`, `1h30m` (drop zero parts). Replace newlines in errors by spaces.
 - Footer in #8a8a8a: `←↑↓→ select  enter zoom  +/- time  space pause  i details  q quit`.
 - Both are cut to the window width with ansi.Truncate.
-- Grid: columns = min(PerRow, max(1, width/40)), rows = ceil(plots/columns). The height available is H = window height - 2. Chart height is
-  max(12, H/rows), but never more than H. Spare lines go one each to the first rows if all rows fit. Column widths split the window width,
-  with the remainder going to the first columns. Show floor(H / chart height) rows (at least 1) from a scroll offset; the row of
+- Grid: columns = min(PerRow, max(1, width/40)), rows = ceil(plots/columns). The height available is H = window height - 2.
+  Visible rows = H / 12, at least 1 and at most rows. They share H completely: each is H / visible high, and the first
+  H % visible rows on screen are one line higher. Column widths split the window width,
+  with the remainder going to the first columns. Show the visible rows from a scroll offset; the row of
   the focused chart is always visible. Fill the remaining lines with blanks, so the output is always exactly the window size.
   Join a row with `lipgloss.JoinHorizontal(lipgloss.Top, ...)`. A missing chart in the last row is left blank.
 - Zoomed: only the focused chart, width x H.
@@ -352,5 +360,73 @@ Edge cases:
 - Zero plots: show `no graphs configured in LACT` in the grid area; focus keys and zoom do nothing.
 
 Tests: none (checked by running it).
+
+Verify: `./verify.sh`
+
+## Task 6: Solid glyphs, automatic scale, throttle colours
+
+Files: change `chart.go` and `chart_test.go`. Create `throttle.go` and `throttle_test.go`. Nothing else.
+
+**Glyphs.** Replace the braille cells with sextants: each cell is 2 dots wide and 3 high, so dotsH = plotRows*3. Reason: Alacritty
+draws sextants itself, without gaps, but takes braille from a font. Bits: top-left 1, top-right 2, middle-left 4,
+middle-right 8, bottom-left 16, bottom-right 32.
+
+`func sextant(bits byte) rune`: 0 -> ' ', 21 -> '▌' (U+258C), 42 -> '▐' (U+2590), 63 -> '█' (U+2588); any other v in 1..62 ->
+0x1FB00 + v - 1, minus 1 if v > 21, and minus 1 more if v > 42. So 1 -> U+1FB00 and 62 -> U+1FB3B.
+
+**Cell colour.** Keep one owner per dot in a flat slice of dotsW*dotsH ints (-1 = empty): the series that drew the dot last. No maps per cell. For
+each cell, count the dots of each owner among its six dots (a small loop; no map). "First" is the owner with the most dots, "second" the
+next one; on a tie the later series ranks higher.
+- All six dots set, by two or more owners: the glyph is the dots of the first owner in its colour, and the background is the colour of the second
+  owner. (The cell is full, so no throttle shading would be visible anyway.) Dots of a third owner show the second's colour.
+- Otherwise: the glyph is all set dots in the first owner's colour, on the column's throttle shading.
+
+**Scale.** The y axis runs from 0 to `niceMax(highest visible value)`; the fixed minimum of 100 goes away.
+`func niceMax(v float64) float64`: the smallest of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 times a power of ten that is >= v. For v <= 0, NaN or
+infinite: 10. Compare with a relative tolerance of 1e-9, so that 300 gives 300 and not 400.
+Axis labels: format with `strconv.FormatFloat(math.Round(x*100)/100, 'f', -1, 64)`, so 25 has the middle label 12.5. The label column is as wide as the
+widest of the labels shown. The middle label must sit at the dot row of max/2: use plot row `plotRows/2`, as now.
+
+**Throttle colours** (`throttle.go`):
+
+```go
+type throttleKind uint8 // bit set
+const (
+	throttlePower throttleKind = 1 << iota
+	throttleThermal
+	throttleOther
+)
+func throttleKinds(reasons []string) throttleKind
+func shadeColorFor(k throttleKind) string // "#rrggbb", "" for 0
+```
+
+Classify each reason case-insensitively: contains "power", or equals pl1, pl2 or pl4 -> power; contains "therm" or "temp", or equals
+prochot -> thermal; anything else -> other. `HW_SLOWDOWN` is an umbrella flag that NVIDIA sets together with the specific reason: ignore it when the
+same moment also has a thermal or power reason other than SW_POWER_CAP; else it counts as other.
+Examples: SW_POWER_CAP -> power. HW_SLOWDOWN + HW_THERMAL_SLOWDOWN -> thermal. HW_SLOWDOWN + HW_THERMAL_SLOWDOWN + SW_POWER_CAP -> power|thermal.
+HW_SLOWDOWN + HW_POWER_BRAKE_SLOWDOWN -> power. HW_SLOWDOWN + SW_POWER_CAP -> power|other. HW_SLOWDOWN -> other.
+
+Background colours: power #14305c, thermal #6a1a1a, other #3c3c3c. For several kinds, blend: average each RGB channel over the kinds
+present (integer division), so power|thermal is #3f253b.
+
+A plot column's kind is the OR of all throttle entries that fall in it, and its background is shadeColorFor(kind).
+
+Legend: replace the single throttle item by one item for each kind visible anywhere in the range, in the order power, thermal, other:
+`■ Power limit` with "■" in #5f87d7, `■ Thermal limit` in #d75f5f, `■ Other limit` in #a8a8a8. With Details, append the distinct
+reasons of that kind in parentheses, e.g. `■ Power limit (SW_POWER_CAP)`; an ignored HW_SLOWDOWN is not listed. If at least one plot column has
+more than one kind, add `■ Overlap` in #af5fd7 at the end.
+
+Delete code that is no longer used (brailleBits, shadeColor, throttleColor, distinctReasons).
+
+Edge cases:
+- Empty reasons: kind 0, no shading.
+- All values 0: scale 0..10, line on the bottom.
+- Everything Task 4 says about exact chart size, NaN, gaps and no data still holds.
+
+Tests, exactly these:
+1. chart_test.go `TestChartGap`: adapt so that it looks for plot glyphs (U+1FB00..U+1FB3B, ▌, ▐, █) instead of braille.
+2. chart_test.go `TestSextant`: 0, 1, 20, 21, 22, 41, 42, 43, 62, 63 -> ' ', U+1FB00, U+1FB13, ▌, U+1FB14, U+1FB27, ▐, U+1FB28, U+1FB3B, █.
+3. chart_test.go `TestNiceMax`: 0->10, 36->40, 72->80, 100->100, 300->300, 876->1000, 9501->10000, 18368->20000.
+4. throttle_test.go `TestThrottleKinds`: the six examples above, and shadeColorFor(power|thermal) == "#3f253b".
 
 Verify: `./verify.sh`
