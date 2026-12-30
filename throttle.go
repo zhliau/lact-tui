@@ -123,11 +123,13 @@ func parseHexRGB(s string) (r, g, b int, err error) {
 
 // throttleColumnKinds returns the kind of every plot column: the OR of the
 // kinds of all throttle entries that fall in it.
-func throttleColumnKinds(throttles []Throttle, o ChartOptions, dotsW int) []throttleKind {
-	kinds := make([]throttleKind, dotsW/2)
+func throttleColumnKinds(throttles []Throttle, o ChartOptions, plotW int) []throttleKind {
+	cellW, _ := o.Glyphs.cellDots()
+	dotsW := plotW * cellW
+	kinds := make([]throttleKind, plotW)
 	for _, t := range throttles {
 		x := int(math.Round(float64(t.T-o.From) / float64(o.To-o.From) * float64(dotsW-1)))
-		kinds[max(0, min(x, dotsW-1))/2] |= throttleKinds(t.Reasons)
+		kinds[max(0, min(x, dotsW-1))/cellW] |= throttleKinds(t.Reasons)
 	}
 	return kinds
 }

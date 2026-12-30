@@ -25,7 +25,7 @@ const (
 	minColumnWidth = 40
 
 	noPlotsText = "no graphs configured in LACT"
-	footerText  = "←↑↓→ select  enter zoom  +/- time  space pause  i details  q quit"
+	footerText  = "←↑↓→ select  enter zoom  +/- time  space pause  i details  g glyphs  q quit"
 )
 
 // timeSteps are the lengths of the time range the +/- keys step through.
@@ -49,6 +49,7 @@ type model struct {
 	hist    *History
 	ratio   float64
 	period  time.Duration
+	glyphs  glyphStyle
 
 	err      error
 	notice   string
@@ -63,7 +64,7 @@ type model struct {
 	sized         bool // a WindowSizeMsg has arrived
 }
 
-func newModel(c *Client, dev Device, cfg Config, h *History, ratio float64, notice string) *model {
+func newModel(c *Client, dev Device, cfg Config, h *History, ratio float64, notice string, glyphs glyphStyle) *model {
 	if cfg.Period <= 0 {
 		cfg.Period = defaultConfig().Period
 	}
@@ -82,6 +83,7 @@ func newModel(c *Client, dev Device, cfg Config, h *History, ratio float64, noti
 		hist:    h,
 		ratio:   ratio,
 		period:  cfg.Period,
+		glyphs:  glyphs,
 		notice:  notice,
 	}
 }
@@ -161,6 +163,8 @@ func (m *model) key(s string) tea.Cmd {
 		m.togglePause()
 	case "i":
 		m.details = !m.details
+	case "g":
+		m.glyphs = (m.glyphs + 1) % glyphStyle(len(glyphNames))
 	case "+", "=":
 		m.shiftPeriod(1)
 	case "-":
@@ -390,7 +394,7 @@ func (m *model) chart(idx, w, h int, from, to int64, focused bool) string {
 	idx = max(0, min(idx, len(m.plots)-1))
 	return renderChart(m.hist, m.plots[idx], ChartOptions{
 		Width: w, Height: h, From: from, To: to,
-		Details: m.details, Focused: focused,
+		Details: m.details, Focused: focused, Glyphs: m.glyphs,
 	})
 }
 

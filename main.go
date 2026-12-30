@@ -16,6 +16,7 @@ func main() {
 	gpu := flag.String("gpu", "", "id of the GPU to show")
 	config := flag.String("config", "", "path of LACT's ui.yaml")
 	noHistory := flag.Bool("no-history", false, "do not prefill the graphs from the log files")
+	glyphs := flag.String("glyphs", "sextant", "plot glyphs: sextant, braille, quadrant or halfblock")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -24,7 +25,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := run(*gpu, *config, *noHistory); err != nil {
+	style, err := parseGlyphStyle(*glyphs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "lact-tui: %v\n", err)
+		os.Exit(2)
+	}
+
+	if err := run(*gpu, *config, *noHistory, style); err != nil {
 		fmt.Fprintf(os.Stderr, "lact-tui: %v\n", err)
 		if isDaemonError(err) {
 			fmt.Fprintln(os.Stderr, "hint: is lactd running? (systemctl status lactd)")
@@ -34,11 +41,11 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: lact-tui [-gpu id] [-config path] [-no-history]")
+	fmt.Fprintln(os.Stderr, "usage: lact-tui [-gpu id] [-config path] [-no-history] [-glyphs style]")
 	flag.PrintDefaults()
 }
 
-func run(gpuFlag, cfgPath string, noHistory bool) error {
+func run(gpuFlag, cfgPath string, noHistory bool, glyphs glyphStyle) error {
 	if cfgPath == "" {
 		p, err := configPath()
 		if err != nil {
@@ -81,7 +88,7 @@ func run(gpuFlag, cfgPath string, noHistory bool) error {
 		notice = prefillNotice(hist, ratio)
 	}
 
-	m := newModel(client, dev, cfg, hist, ratio, notice)
+	m := newModel(client, dev, cfg, hist, ratio, notice, glyphs)
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return fmt.Errorf("running the interface: %w", err)
 	}

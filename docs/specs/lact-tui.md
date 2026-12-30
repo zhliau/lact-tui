@@ -430,3 +430,64 @@ Tests, exactly these:
 4. throttle_test.go `TestThrottleKinds`: the six examples above, and shadeColorFor(power|thermal) == "#3f253b".
 
 Verify: `./verify.sh`
+
+## Task 7: Selectable glyph style
+
+Files: change `chart.go`, `chart_test.go`, `ui.go`, `main.go`, `throttle.go`. Nothing else. `throttleColumnKinds` takes plotW and uses the cell width of `o.Glyphs`.
+
+The plot can be drawn with one of four glyph styles, chosen with a flag and cycled with a key. Reason: sextants need a
+terminal or font that has them; quadrants and half blocks are in every font, and braille has the finest grid.
+
+In `chart.go`:
+
+```go
+type glyphStyle int
+
+const (
+	glyphSextant glyphStyle = iota // the zero value, the default
+	glyphBraille
+	glyphQuadrant
+	glyphHalfBlock
+)
+
+var glyphNames = [...]string{"sextant", "braille", "quadrant", "halfblock"}
+
+func parseGlyphStyle(s string) (glyphStyle, error)   // exact name from glyphNames; else error listing the four names
+func (g glyphStyle) String() string                  // its name
+func (g glyphStyle) cellDots() (w, h int)            // dots per cell
+func (g glyphStyle) bit(dx, dy int) uint8            // bit of the dot at column dx, row dy (0 = top) of a cell
+func (g glyphStyle) glyph(bits uint8) rune           // 0 -> ' ' for every style
+```
+
+| Style | Dots w×h | Bits (dx,dy) | Glyph |
+|---|---|---|---|
+| sextant | 2×3 | as now (sextantBits) | `sextant(bits)` as now |
+| braille | 2×4 | (0,0) 0x01, (0,1) 0x02, (0,2) 0x04, (1,0) 0x08, (1,1) 0x10, (1,2) 0x20, (0,3) 0x40, (1,3) 0x80 | U+2800 + bits |
+| quadrant | 2×2 | (0,0) 1, (1,0) 2, (0,1) 4, (1,1) 8 | index into `" ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"` (as runes) |
+| halfblock | 1×2 | (0,0) 1, (0,1) 2 | `' ', '▀', '▄', '█'` |
+
+Add `Glyphs glyphStyle` to `ChartOptions`. `renderChart` uses its cell size everywhere it now assumes 2×3 (dotsW, dotsH,
+the per-cell loop) and `bit`/`glyph` instead of `sextantBits`/`sextant`. The "all dots set" test of the two-colour cell
+becomes "all bits of the style set" ((1 << (w*h)) - 1). `cellBits` becomes `[]uint8`; `cellOwners` takes `[]uint8`.
+Everything else Task 6 says about cell colours, scale and throttle shading stays.
+
+In `ui.go`: add a `glyphs glyphStyle` field to the model, set from a new last parameter of the model constructor, and pass it in
+`ChartOptions`. Key `g` cycles sextant -> braille -> quadrant -> halfblock -> sextant. Footer text becomes
+`"←↑↓→ select  enter zoom  +/- time  space pause  i details  g glyphs  q quit"`.
+
+In `main.go`: flag `-glyphs` (string, default "sextant", help "plot glyphs: sextant, braille, quadrant or halfblock"). Parse it
+with `parseGlyphStyle` before anything talks to the daemon; on error print `lact-tui: <error>` to stderr and exit 2. Add
+`[-glyphs style]` to the usage line.
+
+Edge cases:
+- An unknown `-glyphs` value: the error above, exit 2, no connection to the daemon.
+- Every size rule of Task 4 (exact Width × Height output, small sizes) holds for every style.
+- A full braille or quadrant cell with two owners uses the same two-colour rule as sextants.
+
+Tests, exactly these:
+1. chart_test.go `TestChartSize`: run its existing cases once for each of the four styles.
+2. chart_test.go `TestGlyph`: braille 0x47 -> '⡇', braille 0xFF -> '⣿', braille 0 -> ' ', quadrant 6 -> '▞', quadrant 15 -> '█',
+   halfblock 1 -> '▀', halfblock 2 -> '▄', and braille bit(0,3) == 0x40.
+3. chart_test.go `TestParseGlyphStyle`: every name in glyphNames round-trips through String(); "" and "Braille" return an error.
+
+Verify: `./verify.sh`

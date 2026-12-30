@@ -13,6 +13,7 @@ it never changes a GPU setting, LACT's config or the logs.
 | `-gpu <id>` | GPU to show (default: the one selected in LACT) |
 | `-config <path>` | LACT's `ui.yaml` (default `~/.config/lact/ui.yaml`) |
 | `-no-history` | start with empty graphs |
+| `-glyphs <style>` | `sextant` (default), `braille`, `quadrant` or `halfblock` |
 
 | Key | |
 |---|---|
@@ -21,11 +22,13 @@ it never changes a GPU setting, LACT's config or the logs.
 | `+` / `-` | time range, 1 minute to 3 hours |
 | `space` | pause the view (samples are still collected) |
 | `i` | peak (↑) and average (ø) |
+| `g` | next glyph style |
 | `q` | quit |
 
 Graphs, graphs per row, time range and poll interval come from `ui.yaml`, read at startup.
 The background marks throttling: blue for a power limit, red for a thermal limit, grey for anything else, and a blend where they overlap.
-The glyphs are Unicode sextants, so the terminal or its font must support them (Alacritty does since 0.13.2).
+The default glyphs are Unicode sextants (2×3 dots per cell), so the terminal or its font must support them (Alacritty does since 0.13.2).
+Otherwise use `-glyphs quadrant` (2×2) or `halfblock` (1×2), which every font has. `braille` has the finest grid (2×4) but looks dotted, and its look depends on the font.
 History is only loaded when LACT lists a single GPU, because the logs don't say which GPU they belong to.
 
 Run `./verify.sh` after a change. See `wiki/index.md` for how it works.

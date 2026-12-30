@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	mathbits "math/bits"
 	"strconv"
@@ -61,6 +62,86 @@ func sextant(bits byte) rune {
 	return r
 }
 
+type glyphStyle int
+
+const (
+	glyphSextant glyphStyle = iota // the zero value, the default
+	glyphBraille
+	glyphQuadrant
+	glyphHalfBlock
+)
+
+var glyphNames = [...]string{"sextant", "braille", "quadrant", "halfblock"}
+
+// parseGlyphStyle returns the glyph style with the given name.
+func parseGlyphStyle(s string) (glyphStyle, error) {
+	for i, name := range glyphNames {
+		if name == s {
+			return glyphStyle(i), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown glyph style %q, available: %s", s, strings.Join(glyphNames[:], ", "))
+}
+
+// String returns the name of the glyph style.
+func (g glyphStyle) String() string {
+	return glyphNames[g]
+}
+
+// cellDots returns the number of dots per cell (width, height).
+func (g glyphStyle) cellDots() (w, h int) {
+	switch g {
+	case glyphBraille:
+		return 2, 4
+	case glyphQuadrant:
+		return 2, 2
+	case glyphHalfBlock:
+		return 1, 2
+	default:
+		return 2, 3
+	}
+}
+
+// bit returns the bit of the dot at column dx, row dy (0 = top) of a cell.
+func (g glyphStyle) bit(dx, dy int) uint8 {
+	switch g {
+	case glyphBraille:
+		brailleBits := [2][4]uint8{
+			{0x01, 0x02, 0x04, 0x40},
+			{0x08, 0x10, 0x20, 0x80},
+		}
+		return brailleBits[dx][dy]
+	case glyphQuadrant:
+		quadBits := [2][2]uint8{{1, 4}, {2, 8}}
+		return quadBits[dx][dy]
+	case glyphHalfBlock:
+		// A half-block cell is one dot wide, so dx is always 0.
+		halfBits := [2]uint8{1, 2}
+		return halfBits[dy]
+	default:
+		return sextantBits[dx][dy]
+	}
+}
+
+// glyph returns the glyph for the given dot bits. 0 always returns ' '.
+func (g glyphStyle) glyph(bits uint8) rune {
+	if bits == 0 {
+		return ' '
+	}
+	switch g {
+	case glyphBraille:
+		return rune(0x2800) + rune(bits)
+	case glyphQuadrant:
+		quadrants := []rune(" ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█")
+		return quadrants[bits]
+	case glyphHalfBlock:
+		halfs := []rune{' ', '▀', '▄', '█'}
+		return halfs[bits]
+	default:
+		return sextant(bits)
+	}
+}
+
 // niceMax returns the smallest of 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 times
 // a power of ten that is >= v. Values <= 0, NaN or infinite give 10.
 func niceMax(v float64) float64 {
@@ -90,6 +171,7 @@ type ChartOptions struct {
 	From, To      int64 // unix ms, the visible time range
 	Details       bool  // legend also shows peak and average
 	Focused       bool
+	Glyphs        glyphStyle
 }
 
 // renderChart draws one graph. It returns exactly Height lines, each exactly
@@ -168,10 +250,11 @@ func renderChart(h *History, stats []Stat, o ChartOptions) string {
 		labelW = inner - 2 // an absurdly large value must not squeeze the plot out of the frame
 	}
 	plotW := inner - labelW - 1
-	dotsW := plotW * 2
+	cellW, cellH := o.Glyphs.cellDots()
+	dotsW := plotW * cellW
 
 	// The legend lists one item per throttle kind visible in any plot column.
-	colKinds := throttleColumnKinds(throttles, o, dotsW)
+	colKinds := throttleColumnKinds(throttles, o, plotW)
 
 	items := make([]string, 0, len(vis)+len(throttleKindInfo)+1)
 	for i, s := range vis {
@@ -199,7 +282,7 @@ func renderChart(h *History, stats []Stat, o ChartOptions) string {
 	legendLines := len(lines)
 
 	plotRows := o.Height - 3 - legendLines // top border, legend, plot, time row, bottom border
-	dotsH := plotRows * 3
+	dotsH := plotRows * cellH
 
 	// Throttle shading covers the full plot height of every column that holds a
 	// throttle entry; the shade is the blend of the kinds in that column.
@@ -260,22 +343,23 @@ func renderChart(h *History, stats []Stat, o ChartOptions) string {
 		}
 	}
 
-	// cellBits holds, per series, the sextant bits it drew in the cell being
+	// cellBits holds, per series, the glyph bits it drew in the cell being
 	// filled; it is reused for every cell.
-	cellBits := make([]byte, len(vis))
+	cellBits := make([]uint8, len(vis))
+	allBits := uint8((1 << (cellW * cellH)) - 1)
 	for r := range cells {
 		for c := range cells[r] {
 			for i := range cellBits {
 				cellBits[i] = 0
 			}
-			total := byte(0)
-			for dy := 0; dy < 3; dy++ {
-				for dx := 0; dx < 2; dx++ {
-					owner := owners[(3*r+dy)*dotsW+2*c+dx]
+			total := uint8(0)
+			for dy := 0; dy < cellH; dy++ {
+				for dx := 0; dx < cellW; dx++ {
+					owner := owners[(cellH*r+dy)*dotsW+cellW*c+dx]
 					if owner < 0 {
 						continue
 					}
-					bit := sextantBits[dx][dy]
+					bit := o.Glyphs.bit(dx, dy)
 					total |= bit
 					cellBits[owner] |= bit
 				}
@@ -284,19 +368,19 @@ func renderChart(h *History, stats []Stat, o ChartOptions) string {
 				continue // the cell keeps its empty form with the throttle shade
 			}
 			first, second := cellOwners(cellBits)
-			// A cell whose six dots are all set by two or more series shows the
+			// A cell whose dots are all set by two or more series shows the
 			// first series' dots in its colour over the second series' colour as
 			// background; the cell is full, so a throttle shade would not show.
-			if total == 0x3f && second >= 0 {
+			if total == allBits && second >= 0 {
 				cells[r][c] = plotCell{
-					r:     sextant(cellBits[first]),
+					r:     o.Glyphs.glyph(cellBits[first]),
 					color: seriesColors[first%len(seriesColors)],
 					bg:    seriesColors[second%len(seriesColors)],
 				}
 				continue
 			}
 			cells[r][c] = plotCell{
-				r:     sextant(total),
+				r:     o.Glyphs.glyph(total),
 				color: seriesColors[first%len(seriesColors)],
 				bg:    shadeBg[c],
 			}
@@ -340,7 +424,7 @@ func renderChart(h *History, stats []Stat, o ChartOptions) string {
 // series with the most dots, then the next one. On a tie the later series ranks
 // higher, so a rising index replaces the owner it equals. A rank without any
 // dot is -1.
-func cellOwners(bits []byte) (first, second int) {
+func cellOwners(bits []uint8) (first, second int) {
 	first, second = -1, -1
 	best, next := 0, 0
 	for i, m := range bits {

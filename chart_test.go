@@ -31,33 +31,36 @@ func TestChartSize(t *testing.T) {
 	const from = int64(1_700_000_000_000)
 	const to = from + 120_000
 
-	for _, size := range sizes {
-		for _, stats := range statSets {
-			for _, withData := range []bool{false, true} {
-				for _, details := range []bool{false, true} {
-					h := NewHistory()
-					if withData {
-						for ts := from; ts <= to; ts += 1000 {
-							values := make(map[Stat]float64, len(stats))
-							for i, s := range stats {
-								values[s] = float64(i)*100 + 10
+	for _, glyphStyle := range []glyphStyle{glyphSextant, glyphBraille, glyphQuadrant, glyphHalfBlock} {
+		for _, size := range sizes {
+			for _, stats := range statSets {
+				for _, withData := range []bool{false, true} {
+					for _, details := range []bool{false, true} {
+						h := NewHistory()
+						if withData {
+							for ts := from; ts <= to; ts += 1000 {
+								values := make(map[Stat]float64, len(stats))
+								for i, s := range stats {
+									values[s] = float64(i)*100 + 10
+								}
+								h.Add(Sample{Time: time.UnixMilli(ts), Values: values})
 							}
-							h.Add(Sample{Time: time.UnixMilli(ts), Values: values})
 						}
-					}
-					out := renderChart(h, stats, ChartOptions{
-						Width: size[0], Height: size[1], From: from, To: to, Details: details,
-					})
-					lines := strings.Split(out, "\n")
-					if len(lines) != size[1] {
-						t.Errorf("size %dx%d, %d stats, data=%v, details=%v: got %d lines, want %d",
-							size[0], size[1], len(stats), withData, details, len(lines), size[1])
-						continue
-					}
-					for i, line := range lines {
-						if w := ansi.StringWidth(line); w != size[0] {
-							t.Errorf("size %dx%d, %d stats, data=%v, details=%v: line %d is %d cells wide, want %d",
-								size[0], size[1], len(stats), withData, details, i, w, size[0])
+						out := renderChart(h, stats, ChartOptions{
+							Width: size[0], Height: size[1], From: from, To: to, Details: details,
+							Glyphs: glyphStyle,
+						})
+						lines := strings.Split(out, "\n")
+						if len(lines) != size[1] {
+							t.Errorf("glyphs=%v size %dx%d, %d stats, data=%v, details=%v: got %d lines, want %d",
+								glyphStyle, size[0], size[1], len(stats), withData, details, len(lines), size[1])
+							continue
+						}
+						for i, line := range lines {
+							if w := ansi.StringWidth(line); w != size[0] {
+								t.Errorf("glyphs=%v size %dx%d, %d stats, data=%v, details=%v: line %d is %d cells wide, want %d",
+									glyphStyle, size[0], size[1], len(stats), withData, details, i, w, size[0])
+							}
 						}
 					}
 				}
@@ -157,5 +160,63 @@ func TestNiceMax(t *testing.T) {
 		if got := niceMax(c.in); got != c.want {
 			t.Errorf("niceMax(%v) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+func TestGlyph(t *testing.T) {
+	// Braille glyphs
+	if got := glyphBraille.glyph(0x47); got != '⡇' {
+		t.Errorf("braille.glyph(0x47) = %c, want ⡇", got)
+	}
+	if got := glyphBraille.glyph(0xFF); got != '⣿' {
+		t.Errorf("braille.glyph(0xFF) = %c, want ⣿", got)
+	}
+	if got := glyphBraille.glyph(0); got != ' ' {
+		t.Errorf("braille.glyph(0) = %c, want ' '", got)
+	}
+
+	// Quadrant glyphs
+	if got := glyphQuadrant.glyph(6); got != '▞' {
+		t.Errorf("quadrant.glyph(6) = %c, want ▞", got)
+	}
+	if got := glyphQuadrant.glyph(15); got != '█' {
+		t.Errorf("quadrant.glyph(15) = %c, want █", got)
+	}
+
+	// Half-block glyphs
+	if got := glyphHalfBlock.glyph(1); got != '▀' {
+		t.Errorf("halfblock.glyph(1) = %c, want ▀", got)
+	}
+	if got := glyphHalfBlock.glyph(2); got != '▄' {
+		t.Errorf("halfblock.glyph(2) = %c, want ▄", got)
+	}
+
+	// Braille bit(0,3) should be 0x40
+	if got := glyphBraille.bit(0, 3); got != 0x40 {
+		t.Errorf("braille.bit(0,3) = 0x%02X, want 0x40", got)
+	}
+}
+
+func TestParseGlyphStyle(t *testing.T) {
+	// Every name should round-trip through String()
+	for _, name := range glyphNames {
+		style, err := parseGlyphStyle(name)
+		if err != nil {
+			t.Errorf("parseGlyphStyle(%q) returned error: %v", name, err)
+			continue
+		}
+		if got := style.String(); got != name {
+			t.Errorf("parseGlyphStyle(%q).String() = %q, want %q", name, got, name)
+		}
+	}
+
+	// Empty string should error
+	if _, err := parseGlyphStyle(""); err == nil {
+		t.Errorf("parseGlyphStyle(\"\") = no error, want error")
+	}
+
+	// Case sensitivity: "Braille" should error (only lowercase names)
+	if _, err := parseGlyphStyle("Braille"); err == nil {
+		t.Errorf("parseGlyphStyle(\"Braille\") = no error, want error")
 	}
 }
