@@ -4,6 +4,8 @@ Terminal version of [LACT](https://github.com/ilya-zlobintsev/LACT)'s historical
 configured in LACT, starts with recent history from the `gpu-log-lact` logs, and then follows the live values. It only reads:
 it never changes a GPU setting, LACT's config or the logs.
 
+![lact-tui showing six graphs of an RTX 3090](docs/screenshot.png)
+
     go build -o lact-tui . && ./lact-tui
 
 | Flag | |
